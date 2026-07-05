@@ -1,0 +1,128 @@
+"""API-эндпоинты для регистрации, входа и чтения профиля пользователя."""
+
+from fastapi import APIRouter, Body, HTTPException, Response, status
+
+from src.api.dependencies import DBDep, UserIdDep
+from src.exeptions import ObjectAlreadyExistsException
+from src.schemas.common import ErrorResponse, StatusResponse
+from src.schemas.users import User, UserCreate, UserRequestCreate
+from src.services.auth import AuthService
+
+router = APIRouter(prefix="/auth", tags=["Авторизация и аутентификация"])
+
+AUTH_USER_EXAMPLES = {
+	"1": {
+		"summary": "User_1",
+		"value": {
+			"email": "atlantis.user1@example.com",
+			"password": "M3rmaid!82",
+		},
+	},
+	"2": {
+		"summary": "User_2",
+		"value": {
+			"email": "burj.user2@example.com",
+			"password": "Dune#47Sky",
+		},
+	},
+	"3": {
+		"summary": "User_3",
+		"value": {
+			"email": "ritz.user3@example.com",
+			"password": "C0ffee@19",
+		},
+	},
+	"4": {
+		"summary": "User_4",
+		"value": {
+			"email": "arts.user4@example.com",
+			"password": "N1ght$Jazz",
+		},
+	},
+	"5": {
+		"summary": "User_5",
+		"value": {
+			"email": "savoy.user5@example.com",
+			"password": "T3aTime%58",
+		},
+	},
+}
+
+
+@router.post(
+	"/register",
+	summary="Регистрация пользователя",
+	description="Создаёт нового пользователя, хэширует пароль и сохраняет запись в БД.",
+	response_model=StatusResponse,
+	responses={
+		status.HTTP_409_CONFLICT: {
+			"model": ErrorResponse,
+			"description": "Пользователь с таким email уже существует.",
+		}
+	},
+)
+async def create_user(
+	db: DBDep,
+	user_in: UserRequestCreate = Body(openapi_examples=AUTH_USER_EXAMPLES),
+):
+	normalized_email = user_in.email.lower()
+	hash_password = AuthService().hash_password(user_in.password)
+	try:
+		await db.users.create(UserCreate(email=normalized_email, hash_password=hash_password))
+		await db.commit()
+	except ObjectAlreadyExistsException:
+		raise HTTPException(status_code=409, detail="Пользователь уже существует")
+	return StatusResponse()
+
+
+@router.post(
+	"/login",
+	summary="Вход пользователя",
+	description=(
+		"Проверяет email и пароль. При успехе возвращает JWT access token "
+		"и устанавливает cookie access_token."
+	),
+	responses={
+		status.HTTP_401_UNAUTHORIZED: {
+			"model": ErrorResponse,
+			"description": "Неверный email или пароль.",
+		}
+	},
+)
+async def login_user(
+	response: Response,
+	db: DBDep,
+	user_in: UserRequestCreate = Body(openapi_examples=AUTH_USER_EXAMPLES),
+):
+	user = await db.users.read_user_with_hash_password(email=user_in.email.lower())
+	if not user:
+		raise HTTPException(status_code=401, detail="Пользователь с таким email не зарегистрирован")
+	if not AuthService().verify_password(user_in.password, user.hash_password):
+		raise HTTPException(status_code=401, detail="Пароль не верный")
+	access_token = AuthService().create_access_token({"user_id": user.id})
+	response.set_cookie(key="access_token", value=access_token)
+	return {"access_token": access_token}
+
+
+@router.post(
+	"/logout",
+	summary="Выход пользователя",
+	description="Удаляет cookie access_token и завершает текущую сессию пользователя.",
+	response_model=StatusResponse,
+)
+async def logout_user(response: Response):
+	response.delete_cookie(key="access_token")
+	return StatusResponse()
+
+
+@router.get(
+	"/me",
+	summary="Профиль текущего пользователя",
+	description="Возвращает данные текущего аутентифицированного пользователя по access token.",
+	response_model=User | None,
+)
+async def read_me(
+	user_id: UserIdDep,
+	db: DBDep,
+):
+	return await db.users.read_one_or_none(id=user_id)
