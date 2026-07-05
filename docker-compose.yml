@@ -8,16 +8,40 @@ services:
       POSTGRES_PASSWORD: abcde
     ports:
       - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U abcdeasfgcvz -d booking"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
     networks:
       - booking_network
 
+  booking_cache:
+    image: redis:7-alpine
+    container_name: booking_cache
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    networks:
+      - booking_network
 
   booking_back_service:
     container_name: 'booking_back'
     build:
       context: .
+    depends_on:
+      booking_db:
+        condition: service_healthy
+      booking_cache:
+        condition: service_healthy
     ports:
       - "7777:8000"
+    environment:
+      MODE: DEV
+      DB_HOST: booking_db
+      REDIS_HOST: booking_cache
     networks:
       - booking_network
     env_file:
@@ -27,6 +51,15 @@ services:
     container_name: 'booking_celery_worker'
     build:
       context: .
+    depends_on:
+      booking_db:
+        condition: service_healthy
+      booking_cache:
+        condition: service_healthy
+    environment:
+      MODE: DEV
+      DB_HOST: booking_db
+      REDIS_HOST: booking_cache
     networks:
       - booking_network
     env_file:
@@ -37,13 +70,21 @@ services:
     container_name: 'booking_celery_beat'
     build:
       context: .
+    depends_on:
+      booking_db:
+        condition: service_healthy
+      booking_cache:
+        condition: service_healthy
+    environment:
+      MODE: DEV
+      DB_HOST: booking_db
+      REDIS_HOST: booking_cache
     networks:
       - booking_network
     env_file:
       - .env
-    command: "celery --app=src.tasks.celery_app:celery_instance worker -l INFO"
+    command: "celery --app=src.tasks.celery_app:celery_instance beat -l INFO"
 
 networks:
   booking_network:
-    external: true
-
+    driver: bridge

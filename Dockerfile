@@ -9,4 +9,4 @@ COPY . .
 
 
 
-CMD alembic upgrade head; python -m src.main
+CMD ["sh", "-c", "alembic upgrade head && python -m src.main"]

@@ -9,6 +9,7 @@ from fastapi_cache import FastAPICache
 from fastapi_cache.backends.redis import RedisBackend
 from fastapi import FastAPI
 from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import RedirectResponse
 
 from src.api.auth import router as router_auth
 from src.api.hotels import router as router_hotels
@@ -16,13 +17,14 @@ from src.api.rooms import router as router_rooms
 from src.api.bookings import router as router_bookings
 from src.api.facilities import router as router_facilities
 from src.api.images import router as router_images
+from src.config import settings
 from src.init import redis_manager
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
 	await redis_manager.connect()
-	FastAPICache.init(RedisBackend(redis_manager._redis), prefix="fastapi_cache")
+	FastAPICache.init(RedisBackend(redis_manager.redis), prefix="fastapi_cache")
 	yield
 	await redis_manager.close()
 
@@ -39,6 +41,11 @@ app.include_router(router_facilities)
 app.include_router(router_images)
 
 
+@app.get("/", include_in_schema=False)
+async def root():
+	return RedirectResponse(url="/docs")
+
+
 @app.get("/docs", include_in_schema=False)
 async def custom_swagger_ui_html():
 	return get_swagger_ui_html(
@@ -51,7 +58,7 @@ async def custom_swagger_ui_html():
 
 
 if __name__ == "__main__":
-	uvicorn.run("src.main:app", host="0.0.0.0", reload=True)
+	uvicorn.run("src.main:app", host="0.0.0.0", port=8000, reload=settings.MODE == "LOCAL")
 
 # python -m src.main
 # uvicorn src.main:app --reload
